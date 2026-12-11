@@ -5,53 +5,276 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>letterboxd-recs</title>
 <style>
-  body { font: 15px system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
-  #films { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1rem; padding: 0; list-style: none; }
-  #films img, .noposter { width: 100%; aspect-ratio: 2/3; object-fit: cover; background: #ddd; border-radius: 4px; }
-  .muted { color: #666; font-size: 13px; }
-  #status[data-error] { color: #b00; }
+  :root {
+    --bg: #0a0a0c;
+    --surface: #131317;
+    --line: #23232b;
+    --text: #ebe9e3;
+    --muted: #8a8994;
+    --accent: #d9b875;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 var(--sans); }
+
+  /* A faint warm glow at the top, drifting slowly. Decorative only. */
+  body::before {
+    content: ""; position: fixed; inset: -20% -10% auto; height: 70vh; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 0%, rgba(217, 184, 117, .08), transparent 60%);
+    animation: drift 18s ease-in-out infinite alternate;
+  }
+  @keyframes drift { from { transform: translateX(-2%); } to { transform: translateX(2%); } }
+
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  .wordmark { font: 600 0.95rem var(--sans); letter-spacing: .32em; text-transform: uppercase; color: var(--muted); }
+
+  .intro { margin: 5rem 0 3rem; max-width: 620px; }
+  .intro h1 {
+    font: 400 clamp(2.2rem, 5vw, 3.6rem)/1.08 var(--serif); margin: 0 0 1rem; letter-spacing: -.01em;
+  }
+  .intro p { color: var(--muted); margin: 0 0 2rem; max-width: 52ch; }
+
+  /* Upload: one line, no chrome. */
+  form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+  input[type=file] { color: var(--muted); font: inherit; max-width: 100%; }
+  input[type=file]::file-selector-button {
+    font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
+    border-radius: 999px; padding: .55rem 1.1rem; margin-right: .75rem; cursor: pointer;
+    transition: border-color .3s var(--ease), color .3s var(--ease);
+  }
+  input[type=file]::file-selector-button:hover { border-color: var(--accent); color: var(--accent); }
+  button[type=submit] {
+    font: 500 .95rem var(--sans); color: var(--bg); background: var(--accent); border: 0;
+    border-radius: 999px; padding: .6rem 1.4rem; cursor: pointer;
+    transition: transform .25s var(--ease), opacity .25s var(--ease);
+  }
+  button[type=submit]:hover:not(:disabled) { transform: translateY(-1px); }
+  button[type=submit]:disabled { opacity: .45; cursor: progress; }
+
+  #status { min-height: 1.6em; margin: 1.5rem 0 0; color: var(--muted); font-size: 14px; }
+  #status[data-error] { color: #e0786e; }
+  #status.loading::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent); margin-right: .6rem; vertical-align: middle;
+    animation: pulse 1.1s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: .2; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+
+  /* ---- top five: large cards ---- */
+  /* #1–3: large, side by side. Everything else goes in the small grid below. */
+  .top {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.5rem 1.75rem; margin-top: 3rem;
+  }
+  .top:empty, .more:empty { display: none; }
+
+  .feature { position: relative; min-width: 0; }
+  .feature .info { padding-top: 1.1rem; }
+  .feature h2 { font-size: clamp(1.4rem, 2.4vw, 1.9rem); }
+
+  .poster {
+    position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden;
+    background: var(--surface); box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .9);
+    transition: transform .6s var(--ease), box-shadow .6s var(--ease);
+  }
+  .poster img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .9s var(--ease); }
+  .poster img.loaded { opacity: 1; }
+  .noposter {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+    padding: 1rem; text-align: center; font: 400 1rem/1.3 var(--serif); color: var(--muted);
+    background: linear-gradient(160deg, #1a1a21, #0e0e12);
+  }
+  .feature:hover .poster, .card:hover .poster { transform: translateY(-4px); box-shadow: 0 28px 50px -22px rgba(217, 184, 117, .18); }
+
+  .rank { font: 400 .85rem var(--sans); color: var(--accent); letter-spacing: .15em; }
+  .feature h2, .card h3 { font: 400 1.35rem/1.2 var(--serif); margin: .35rem 0 .4rem; }
+  .meta { color: var(--muted); font-size: 13px; margin: 0; }
+  .overview { color: #c7c5bf; margin: .9rem 0 0; max-width: 62ch; }
+  .score { color: var(--accent); font-size: 13px; margin-top: .9rem; }
+  .feature a, .card a { color: inherit; text-decoration: none; }
+  .feature a:hover h2, .card a:hover h3 { color: var(--accent); }
+  .feature .info a, .card .info a { transition: color .3s var(--ease); }
+
+  .feature .info { min-width: 0; }
+
+  /* ---- the rest: smaller grid ---- */
+  .more {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 1.6rem 1.1rem; margin-top: 3.5rem; padding-top: 2.5rem; border-top: 1px solid var(--line);
+  }
+  .card { min-width: 0; }
+  .card .poster { border-radius: 4px; }
+  .card h3 { font-size: 1rem; margin: .7rem 0 .15rem; }
+  .card .meta { font-size: 12px; }
+  .card .rank { font-size: 11px; }
+
+  /* ---- entrance animations ---- */
+  .reveal { animation: rise .8s var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms); }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
+  @media (max-width: 880px) {
+    /* One per row, poster beside the text. */
+    .top { grid-template-columns: 1fr; }
+    .feature { display: grid; grid-template-columns: 260px 1fr; gap: 1.5rem; align-items: start; }
+    .feature .info { padding-top: 0; }
+  }
+  @media (max-width: 520px) {
+    .feature { grid-template-columns: 1fr; }
+    .intro { margin: 3rem 0 2rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .poster img { opacity: 1; }
+  }
 </style>
 </head>
 <body>
-<h1>letterboxd-recs</h1>
-<form id="form">
-  <label>Letterboxd export (.zip) <input type="file" name="export" accept=".zip" required></label>
-  <button>Recommend</button>
-</form>
-<p id="status" role="status"></p>
-<ol id="films"></ol>
+<div class="wrap">
+  <header>
+    <span class="wordmark">letterboxd-recs</span>
+  </header>
+
+  <section class="intro">
+    <h1>What to watch next.</h1>
+    <p>Drop in your Letterboxd export. We read what you have rated and find the films you haven't seen yet.</p>
+    <form id="form">
+      <input type="file" name="export" accept=".zip" required aria-label="Letterboxd export zip">
+      <button type="submit" id="go">Recommend</button>
+    </form>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section id="top" class="top" aria-label="Top three recommendations"></section>
+  <section id="more" class="more" aria-label="More recommendations"></section>
+</div>
+
 <script>
 const form = document.getElementById("form");
+const go = document.getElementById("go");
 const status = document.getElementById("status");
-const list = document.getElementById("films");
+// not `top`: that name is taken by window.top and kills the whole script
+const topList = document.getElementById("top");
+const moreList = document.getElementById("more");
+
+function poster(f) {
+  if (!f.poster_url) {
+    const ph = document.createElement("div");
+    ph.className = "poster";
+    const inner = document.createElement("div");
+    inner.className = "noposter";
+    inner.textContent = f.title;
+    ph.append(inner);
+    return ph;
+  }
+  const box = document.createElement("div");
+  box.className = "poster";
+  const img = document.createElement("img");
+  img.alt = "";
+  img.loading = "lazy";
+  img.onload = () => img.classList.add("loaded");
+  img.src = f.poster_url;
+  box.append(img);
+  return box;
+}
+
+// Heading, linked to IMDb when we know the id.
+function titled(f, heading) {
+  if (!f.imdb_id) return heading;
+  const a = document.createElement("a");
+  a.href = `https://www.imdb.com/title/${encodeURIComponent(f.imdb_id)}/`;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.append(heading);
+  return a;
+}
+
+function featureCard(f, i) {
+  const el = document.createElement("article");
+  el.className = "feature reveal";
+  el.style.setProperty("--i", i);
+
+  const info = document.createElement("div");
+  info.className = "info";
+  const rank = document.createElement("div");
+  rank.className = "rank";
+  rank.textContent = String(f.rank).padStart(2, "0");
+  const h2 = document.createElement("h2");
+  h2.textContent = f.title;
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  meta.textContent = [f.year, f.runtime ? `${f.runtime} min` : null, f.director].filter(Boolean).join(" · ");
+  info.append(rank, titled(f, h2), meta);
+  if (f.overview) {
+    const ov = document.createElement("p");
+    ov.className = "overview";
+    ov.textContent = f.overview;
+    info.append(ov);
+  }
+  if (f.tmdb_rating) {
+    const s = document.createElement("p");
+    s.className = "score";
+    s.textContent = `★ ${f.tmdb_rating.toFixed(1)}`;
+    info.append(s);
+  }
+
+  el.append(poster(f), info);
+  return el;
+}
+
+function smallCard(f, i) {
+  const el = document.createElement("article");
+  el.className = "card reveal";
+  el.style.setProperty("--i", Math.min(i, 12));
+
+  const info = document.createElement("div");
+  info.className = "info";
+  const rank = document.createElement("div");
+  rank.className = "rank";
+  rank.textContent = String(f.rank).padStart(2, "0");
+  const h3 = document.createElement("h3");
+  h3.textContent = f.title;
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  meta.textContent = [f.year, f.director].filter(Boolean).join(" · ") || f.genres.join(", ");
+  info.append(rank, titled(f, h3), meta);
+
+  el.append(poster(f), info);
+  return el;
+}
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  list.replaceChildren();
+  topList.replaceChildren();
+  moreList.replaceChildren();
   status.removeAttribute("data-error");
-  status.textContent = "Working… (first run fetches posters, give it a few seconds)";
+  status.classList.add("loading");
+  status.textContent = "Reading your ratings… first run fetches posters, so give it a few seconds.";
+  go.disabled = true;
+
   try {
-    const res = await fetch("recommendations?n=20", { method: "POST", body: new FormData(form) });
-    const data = await res.json();
+    const res = await fetch("recommendations?n=50", { method: "POST", body: new FormData(form) });
+    let data;
+    try { data = await res.json(); } catch { data = {}; }
     if (!res.ok) throw new Error(data.detail || res.statusText);
+
+    status.classList.remove("loading");
     status.textContent = data.used_fallback
       ? "Too few matched ratings to personalise, so these are popular films."
       : `Based on ${data.usable_ratings} of your ratings.`;
-    for (const f of data.films) {
-      const li = document.createElement("li");
-      const img = document.createElement(f.poster_url ? "img" : "div");
-      if (f.poster_url) { img.src = f.poster_url; img.alt = ""; } else img.className = "noposter";
-      const title = document.createElement("div");
-      title.textContent = `${f.rank}. ${f.title}${f.year ? ` (${f.year})` : ""}`;
-      const meta = document.createElement("div");
-      meta.className = "muted";
-      meta.textContent = f.director || f.genres.join(", ");
-      li.append(img, title, meta);
-      list.append(li);
-    }
+
+    data.films.slice(0, 3).forEach((f, i) => topList.append(featureCard(f, i)));
+    data.films.slice(3).forEach((f, i) => moreList.append(smallCard(f, i)));
   } catch (err) {
+    status.classList.remove("loading");
     status.dataset.error = "";
     status.textContent = `Error: ${err.message}`;
+  } finally {
+    go.disabled = false;
   }
 });
 </script>
