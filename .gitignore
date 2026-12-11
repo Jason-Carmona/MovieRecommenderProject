@@ -6,4 +6,6 @@ data/raw/
 data/processed/
 .DS_Store
 .env
+api.env
+artifacts/
 .ratings-cache.npz

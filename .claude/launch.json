@@ -12,6 +12,18 @@
       ],
       "port": 8000,
       "url": "http://localhost:8000"
+    },
+    {
+      "name": "api-ml32m",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": [
+        "scripts/serve.py",
+        "--model", "data/processed/model.npz",
+        "--catalog", "data/raw/ml-32m",
+        "--port", "8000"
+      ],
+      "port": 8000,
+      "url": "http://localhost:8000"
     }
   ]
 }

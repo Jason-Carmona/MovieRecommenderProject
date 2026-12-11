@@ -1,0 +1,20 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# The three `sync: false` values are asked for when you create it; they are
+# secrets and never live in this file.
+services:
+  - type: web
+    name: letterboxd-recs
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && sh scripts/fetch_artifacts.sh
+    startCommand: python scripts/serve.py --host 0.0.0.0 --port $PORT --model artifacts/model.npz --catalog artifacts
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.3"
+      - key: DATA_REPO      # private repo holding model.npz, movies.csv, links.csv
+        sync: false
+      - key: DATA_TOKEN     # read-only GitHub token for DATA_REPO
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
