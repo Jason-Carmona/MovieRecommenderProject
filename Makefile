@@ -1,30 +1,52 @@
 .PHONY: setup data test evaluate train serve report recommend clean
 
-setup:
-	python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
+ifeq ($(OS),Windows_NT)
+# cmd.exe, so make behaves the same from PowerShell, cmd or Git Bash
+SHELL := cmd.exe
+VPY   := .venv\Scripts\python
+PY    := py
+# cmd does not expand ~
+override EXPORT := $(if $(EXPORT),"$(patsubst ~/%,$(USERPROFILE)/%,$(EXPORT))")
+else
+VPY   := .venv/bin/python
+PY    := python3
+endif
 
+# lets `-m lbxd.cli` import from src without `cd src`
+export PYTHONPATH := src
+
+setup: .venv/pyvenv.cfg
+	$(VPY) -m pip install -r requirements.txt
+
+# only when missing: re-creating a venv whose python.exe is running fails on Windows
+.venv/pyvenv.cfg:
+	$(PY) -m venv .venv
+
+# make data FULL=1 for ml-32m
 data:
-	.venv/bin/python scripts/fetch_movielens.py
+	$(VPY) scripts/fetch_movielens.py $(if $(FULL),--full)
 
 test:
-	.venv/bin/python -m pytest tests -q
+	$(VPY) -m pytest tests -q
 
 evaluate:
-	.venv/bin/python scripts/evaluate.py $(if $(DATA),--data $(DATA))
+	$(VPY) scripts/evaluate.py $(if $(DATA),--data $(DATA))
 
+# default must match the API's default catalog, or serve loads a model for the wrong films
 train:
-	.venv/bin/python scripts/train.py $(if $(DATA),--data $(DATA))
+	$(VPY) scripts/train.py --data $(or $(DATA),data/raw/ml-latest-small)
 
+# make serve CATALOG=data/raw/ml-32m when the model was trained on ml-32m
 serve:
-	.venv/bin/python scripts/serve.py --reload
+	$(VPY) scripts/serve.py --reload $(if $(CATALOG),--catalog $(CATALOG))
 
 # make report EXPORT=~/Downloads/letterboxd-export.zip
 report:
-	cd src && ../.venv/bin/python -m lbxd.cli $(EXPORT)
+	$(VPY) -m lbxd.cli $(EXPORT)
 
 # make recommend EXPORT=~/Downloads/letterboxd-export.zip
 recommend:
-	.venv/bin/python scripts/recommend.py $(EXPORT)
+	$(VPY) scripts/recommend.py $(EXPORT)
 
 clean:
-	rm -rf .pytest_cache **/__pycache__
+	$(VPY) -c "import pathlib, shutil; [shutil.rmtree(p) for d in ('src', 'scripts', 'tests') for p in pathlib.Path(d).rglob('__pycache__')]; shutil.rmtree('.pytest_cache', ignore_errors=True)"

@@ -43,7 +43,7 @@ The main endpoint. `multipart/form-data`, one field:
 
 | field | type | notes |
 |---|---|---|
-| `export` | file | the `.zip` from Letterboxd → Settings → Import & Export |
+| `export` | file, repeatable | the `.zip` from Letterboxd → Settings → Import & Export, or the CSVs from inside it, one `export` each (`watched.csv` and `ratings.csv` required, `diary.csv` and `watchlist.csv` optional) |
 
 Query parameters, all optional:
 
@@ -167,14 +167,14 @@ both matched to `movie_id` 11, rejecting it drops both. That's intended.
 
 | status | when | what to show |
 |---|---|---|
-| **400** | not a zip, empty, or no Letterboxd CSVs inside | `detail` is written for end users — display it |
+| **400** | not a zip, empty, no Letterboxd CSVs inside, or unzipped CSVs without `watched.csv` and `ratings.csv` | `detail` is written for end users — display it |
 | **413** | over 25 MB, or a zip that expands absurdly | "that doesn't look like a Letterboxd export" |
 | **422** | a query parameter is out of range | a bug in the caller; log it |
 | **503** | model or catalog not loaded | "service starting up" — poll `/health` |
 
 All errors are `{"detail": "..."}`. The 400 messages are deliberately
 user-facing, e.g. *"expected the .zip from Letterboxd → Settings → Import &
-Export. If you unzipped it, upload the original archive."*
+Export, or the CSV files from the unzipped folder."*
 
 ---
 
