@@ -305,9 +305,26 @@ def test_series_and_shorts_are_screened_out(client, export_zip, tmp_path):
 
 def test_a_non_zip_upload_is_rejected_with_a_useful_message(client):
     response = client.post("/recommendations",
-                           files=upload(b"Name,Year\nStalker,1979\n", "ratings.csv"))
+                           files=upload(b"Name,Year\nStalker,1979\n", "films.txt"))
     assert response.status_code == 400
     assert "Import & Export" in response.json()["detail"]
+
+
+def test_an_unzipped_export_gives_the_same_result_as_the_zip(client, export_zip):
+    files = [("export", ("ratings.csv", RATINGS.encode(), "text/csv")),
+             ("export", ("watched.csv", WATCHED.encode(), "text/csv")),
+             ("export", ("profile.csv", b"ignored", "text/csv"))]
+    for endpoint in ("/recommendations", "/match"):
+        unzipped = client.post(endpoint, files=files)
+        assert unzipped.status_code == 200
+        assert unzipped.json() == client.post(endpoint, files=upload(export_zip)).json()
+
+
+def test_an_unzipped_export_without_watched_is_rejected(client):
+    """Otherwise it would quietly recommend films they have already seen."""
+    response = client.post("/recommendations", files=upload(RATINGS.encode(), "ratings.csv"))
+    assert response.status_code == 400
+    assert "missing watched.csv" in response.json()["detail"]
 
 
 def test_an_unrelated_zip_is_rejected(client):

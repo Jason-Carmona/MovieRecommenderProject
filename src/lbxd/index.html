@@ -42,13 +42,13 @@
 
   /* Upload: one line, no chrome. */
   form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-  input[type=file] { color: var(--muted); font: inherit; max-width: 100%; }
-  input[type=file]::file-selector-button {
+  .pick {
     font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
-    border-radius: 999px; padding: .55rem 1.1rem; margin-right: .75rem; cursor: pointer;
+    border-radius: 999px; padding: .55rem 1.1rem; cursor: pointer;
     transition: border-color .3s var(--ease), color .3s var(--ease);
   }
-  input[type=file]::file-selector-button:hover { border-color: var(--accent); color: var(--accent); }
+  .pick:hover { border-color: var(--accent); color: var(--accent); }
+  #chosen { color: var(--muted); overflow-wrap: anywhere; margin-right: 5rem; }
   button[type=submit] {
     font: 500 .95rem var(--sans); color: var(--bg); background: var(--accent); border: 0;
     border-radius: 999px; padding: .6rem 1.4rem; cursor: pointer;
@@ -56,6 +56,8 @@
   }
   button[type=submit]:hover:not(:disabled) { transform: translateY(-1px); }
   button[type=submit]:disabled { opacity: .45; cursor: progress; }
+
+  #hint { margin: .9rem 0 0; font-size: 13px; }
 
   #status { min-height: 1.6em; margin: 1.5rem 0 0; color: var(--muted); font-size: 14px; }
   #status[data-error] { color: #e0786e; }
@@ -143,9 +145,14 @@
     <h1>What to watch next.</h1>
     <p>Drop in your Letterboxd export. We read what you have rated and find the films you haven't seen yet.</p>
     <form id="form">
-      <input type="file" name="export" accept=".zip" required aria-label="Letterboxd export zip">
+      <button type="button" class="pick" id="pickZip" aria-describedby="hint">Choose zip</button>
+      <button type="button" class="pick" id="pickFolder" aria-describedby="hint">Choose folder</button>
+      <input type="file" name="export" accept=".zip" multiple hidden>
+      <input type="file" id="folder" webkitdirectory hidden>
+      <span id="chosen" role="status">No file chosen</span>
       <button type="submit" id="go">Recommend</button>
     </form>
+    <p id="hint">Choose the .zip, or the folder if your computer unzipped it. You can also drag either one onto this page.</p>
     <p id="status" role="status"></p>
   </section>
 
@@ -154,7 +161,11 @@
 </div>
 
 <script>
+// The only files we send from an unzipped export; the rest (profile, comments) stays on their machine.
+const WANTED = ["watched.csv", "ratings.csv", "diary.csv", "watchlist.csv"];
+
 const form = document.getElementById("form");
+const picker = form.elements.export;
 const go = document.getElementById("go");
 const status = document.getElementById("status");
 // not `top`: that name is taken by window.top and kills the whole script
@@ -247,6 +258,59 @@ function smallCard(f, i) {
   return el;
 }
 
+function showError(message) {
+  status.classList.remove("loading");
+  status.dataset.error = "";
+  status.textContent = `Error: ${message}`;
+}
+
+// Top level only: an export's subfolders hold same-named files, such as deleted diary entries.
+async function filesInFolder(folder) {
+  const found = await Promise.all(WANTED.map((name) => new Promise((resolve) => {
+    const missing = () => resolve(null);
+    folder.getFile(name, {}, (entry) => entry.file(resolve, missing), missing);
+  })));
+  return found.filter(Boolean);
+}
+
+// Our own version of the text a file input draws, which cannot be moved.
+function showChosen() {
+  const n = picker.files.length;
+  document.getElementById("chosen").textContent =
+    n === 0 ? "No file chosen" : n === 1 ? picker.files[0].name : `${n} files`;
+}
+document.getElementById("pickZip").addEventListener("click", () => picker.click());
+picker.addEventListener("change", showChosen);
+
+// Folder and dropped files go into the one picker the form submits.
+function useFiles(files) {
+  const transfer = new DataTransfer();
+  files.forEach((f) => transfer.items.add(f));
+  picker.files = transfer.files;
+  showChosen();
+
+  status.removeAttribute("data-error");
+  status.textContent = "";
+  if (!files.length) showError("no Letterboxd files in that folder.");
+}
+
+// A file dialog offers files or folders, never both, so folders get their own.
+const folder = document.getElementById("folder");
+document.getElementById("pickFolder").addEventListener("click", () => folder.click());
+folder.addEventListener("change", () => {
+  useFiles([...folder.files].filter((f) =>
+    WANTED.includes(f.name) && f.webkitRelativePath.split("/").length === 2));
+  folder.value = "";  // so picking the same folder again still fires
+});
+
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const dropped = [...e.dataTransfer.files];
+  const entry = e.dataTransfer.items[0]?.webkitGetAsEntry();
+  useFiles(entry?.isDirectory ? await filesInFolder(entry) : dropped);
+});
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   topList.replaceChildren();
@@ -257,7 +321,15 @@ form.addEventListener("submit", async (e) => {
   go.disabled = true;
 
   try {
-    const res = await fetch("recommendations?n=50", { method: "POST", body: new FormData(form) });
+    const body = new FormData();
+    for (const f of picker.files) {
+      const name = f.name.toLowerCase();
+      // Name given explicitly: browsers send a picked folder's files as "folder/watched.csv".
+      if (name.endsWith(".zip") || WANTED.includes(name)) body.append("export", f, f.name);
+    }
+    if (!body.has("export")) throw new Error("choose the Letterboxd .zip or the unzipped folder.");
+
+    const res = await fetch("recommendations?n=50", { method: "POST", body });
     let data;
     try { data = await res.json(); } catch { data = {}; }
     if (!res.ok) throw new Error(data.detail || res.statusText);
@@ -270,9 +342,7 @@ form.addEventListener("submit", async (e) => {
     data.films.slice(0, 3).forEach((f, i) => topList.append(featureCard(f, i)));
     data.films.slice(3).forEach((f, i) => moreList.append(smallCard(f, i)));
   } catch (err) {
-    status.classList.remove("loading");
-    status.dataset.error = "";
-    status.textContent = `Error: ${err.message}`;
+    showError(err.message);
   } finally {
     go.disabled = false;
   }

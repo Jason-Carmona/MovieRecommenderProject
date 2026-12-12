@@ -46,7 +46,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .cf import ItemItemCF
-from .letterboxd import Profile, load_export
+from .letterboxd import WANTED, Profile, load_export
 from .matching import Tier, TitleIndex, match_films
 from .movielens import Movie, load_catalog
 from .recommend import FEATURE_HEADROOM, features_only, recommend_for_profile
@@ -62,6 +62,8 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 # far beyond any real export, and checking it before reading is what stops a zip
 # bomb: a 100 KB archive that decompresses to 10 GB.
 MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+
+EXPORT_HELP = "Letterboxd export .zip, or the CSVs from it as repeated `export` fields"
 
 
 def load_dotenv(path: Path) -> None:
@@ -240,8 +242,8 @@ def _validate_zip(path: Path) -> None:
     if not zipfile.is_zipfile(path):
         raise HTTPException(
             400,
-            "expected the .zip from Letterboxd → Settings → Import & Export. "
-            "If you unzipped it, upload the original archive.",
+            "expected the .zip from Letterboxd → Settings → Import & Export, "
+            "or the CSV files from the unzipped folder.",
         )
     with zipfile.ZipFile(path) as z:
         total = sum(i.file_size for i in z.infolist())
@@ -256,12 +258,38 @@ def _validate_zip(path: Path) -> None:
         )
 
 
-async def _profile_from_upload(upload: UploadFile) -> Profile:
-    """Upload -> parsed Profile, via a temp file that is always cleaned up."""
+async def _save_csvs(uploads: list[UploadFile], folder: Path) -> bool:
+    """Save the CSVs of an unzipped export. False if there are none.
+
+    Files are written under our own names, never the uploaded filename, which
+    could carry a path out of the folder.
+    """
+    sent = {(u.filename or "").lower(): u for u in uploads}
+    csvs = {f"{stem}.csv": sent[f"{stem}.csv"] for stem in WANTED if f"{stem}.csv" in sent}
+    if not csvs:
+        return False
+    # Hand-picked files can miss one. Without watched.csv we would recommend
+    # films they have already seen, and nothing would look wrong.
+    if missing := {"watched.csv", "ratings.csv"} - csvs.keys():
+        raise HTTPException(
+            400,
+            f"missing {' and '.join(sorted(missing))} — choose the whole "
+            "unzipped folder, or upload the .zip from Letterboxd → Settings → "
+            "Import & Export",
+        )
+    for name, upload in csvs.items():
+        await _save_upload(upload, folder / name)
+    return True
+
+
+async def _profile_from_upload(uploads: list[UploadFile]) -> Profile:
+    """Zip or unzipped CSVs -> parsed Profile, via temp files that are always cleaned up."""
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "export.zip"
-        await _save_upload(upload, path)
-        _validate_zip(path)
+        path = Path(tmp)
+        if not await _save_csvs(uploads, path):
+            path = path / "export.zip"
+            await _save_upload(uploads[0], path)
+            _validate_zip(path)
         try:
             # Parsing is synchronous and can take a moment on a large export, so
             # it does not belong on the event loop.
@@ -377,7 +405,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/match", response_model=MatchOut)
     async def match(
-        request: Request, export: UploadFile = File(description="Letterboxd export .zip")
+        request: Request, export: list[UploadFile] = File(description=EXPORT_HELP)
     ) -> MatchOut:
         """Report how well an export resolves, without recommending anything.
 
@@ -413,7 +441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/recommendations", response_model=RecommendationsOut)
     async def recommendations(
         request: Request,
-        export: UploadFile = File(description="Letterboxd export .zip"),
+        export: list[UploadFile] = File(description=EXPORT_HELP),
         n: int = Query(20, ge=1, le=100),
         damping: float = Query(
             0.15, ge=0.0, le=1.0,
