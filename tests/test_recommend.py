@@ -261,3 +261,32 @@ def test_features_only_trims_to_n_and_reranks():
 
     assert [(r.movie.movie_id, r.rank) for r in out] == [(2, 1), (4, 2)]
     assert (out.matched_ratings, out.excluded) == (10, 3)
+
+
+def test_excluded_decades_are_left_out_before_ranking(model, index, catalog):
+    """Filtering after ranking would return a short list, and a rating of a 90s
+    film must still count as input when 90s films are switched off."""
+    profile = Profile(ratings=[
+        Film("The Matrix", 1999, rating=5.0),
+        Film("Amélie", 2001, rating=4.5),
+        Film("Se7en", 1995, rating=4.0),
+        Film("The Thing", 1982, rating=4.5),
+        Film("Parasite", 2019, rating=5.0),
+    ])
+    thin = Profile(ratings=profile.ratings[:1])          # the popularity fallback
+
+    for who in (profile, thin):
+        every = recommend_for_profile(who, model, index, catalog, n=14, min_support=1)
+        some = recommend_for_profile(who, model, index, catalog, n=14, min_support=1,
+                                     exclude_decades={1970, 1990})
+        # Same films in the same order, minus those decades and the undated one.
+        assert [r.movie.movie_id for r in some] == [
+            r.movie.movie_id for r in every
+            if r.movie.year and r.movie.year // 10 not in (197, 199)
+        ]
+        assert 0 < len(some) < len(every)
+        assert some.matched_ratings == every.matched_ratings
+
+        top = recommend_for_profile(who, model, index, catalog, n=2, min_support=1,
+                                    exclude_decades={1970, 1990})
+        assert len(top) == 2                             # still a full list

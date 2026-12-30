@@ -47,6 +47,8 @@ def main() -> int:
                     help="also exclude films already on their watchlist")
     ap.add_argument("--shorts-and-tv", action="store_true",
                     help="also recommend TV series and short films")
+    ap.add_argument("--exclude-decades", type=int, nargs="+", default=[],
+                    metavar="YEAR", help="decades to leave out, e.g. 1980 1990")
     args = ap.parse_args()
 
     profile = load_export(args.export)
@@ -67,6 +69,7 @@ def main() -> int:
         min_support=args.min_support,
         max_tier=Tier.FUZZY if args.use_uncertain else Tier.TITLE_ONLY,
         exclude_watchlist=args.hide_watchlist,
+        exclude_decades=set(args.exclude_decades),
     )
 
     if screen:

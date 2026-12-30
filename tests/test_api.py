@@ -194,6 +194,24 @@ def test_match_lists_titles_it_could_not_resolve(client):
     assert body["match_rate"] == 0.0
 
 
+def test_decades_can_be_switched_off(client, export_zip):
+    """What the filter checkboxes do: read the decades, send back the unticked."""
+    decades = client.get("/health").json()["decades"]
+    assert decades == [1970, 1980, 1990, 2000, 2010]
+
+    def films(*off):
+        return client.post("/recommendations", files=upload(export_zip),
+                           params={"min_support": 1, "exclude_decades": off})
+
+    assert any(f["year"] == 1972 for f in films().json()["films"])
+    kept = films(1970, 1990).json()["films"]
+    assert kept and all(f["year"] // 10 not in (197, 199) for f in kept)
+    assert films(*decades).json()["films"] == []
+
+    assert films(1995).status_code == 422          # not a decade
+    assert films(90).status_code == 422            # "90s" shorthand
+
+
 def test_rejecting_a_match_removes_it_from_the_input(client, export_zip):
     kept = client.post("/recommendations?n=8&min_support=1",
                        files=upload(export_zip)).json()

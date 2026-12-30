@@ -22,7 +22,8 @@ and "able to answer" are different questions.
 
 ```json
 { "ready": true, "detail": "ready", "catalog_films": 87585,
-  "model_films": 43884, "nameable_films": 43884, "tmdb_enabled": true }
+  "model_films": 43884, "nameable_films": 43884,
+  "decades": [1900, 1910, 1920, "...", 2010, 2020], "tmdb_enabled": true }
 ```
 
 `ready: false` means every other endpoint returns **503**, and `detail` says
@@ -55,6 +56,7 @@ Query parameters, all optional:
 | `strict_matching` | false | | refuse uncertain title matches as input |
 | `hide_watchlist` | false | | also exclude films already on their watchlist |
 | `reject` | — | repeatable | MovieLens ids to drop (see the confirmation flow) |
+| `exclude_decades` | — | repeatable, first year of the decade | decades to leave out, `1990` for the 90s (see the decade filter) |
 | `metadata` | true | | set false to skip TMDB and return faster |
 | `shorts_and_tv` | false | | also recommend TV series and shorts (40 min or less); they can only be screened out when `metadata` is on and TMDB is configured |
 
@@ -68,6 +70,32 @@ const res = await fetch(`${API}/recommendations?n=20&damping=0.15`, {
 });
 const data = await res.json();
 ```
+
+### The decade filter
+
+Every decade is included unless you exclude it. `GET /health` lists the ones
+that have films in `decades`; draw one ticked checkbox for each, then send the
+**unticked** ones:
+
+```
+POST /recommendations?n=20&exclude_decades=1980&exclude_decades=1990
+```
+
+```js
+// <input type="checkbox" name="decade" value="1990" checked> 1990s
+const params = new URLSearchParams({ n: 20 });
+document.querySelectorAll("input[name=decade]:not(:checked)")
+  .forEach((box) => params.append("exclude_decades", box.value));
+
+fetch(`${API}/recommendations?${params}`, { method: "POST", body: form });
+```
+
+- The filter runs before ranking, so you still get `n` films if enough qualify.
+- It only affects the results. Their ratings of 90s films still shape the list.
+- With any decade excluded, films with no known year are left out too.
+- Excluding every decade returns `200` with `films: []`. Disable the button, or
+  show a message.
+- Use the four-digit year. `90` or `1995` is a **422**.
 
 ### Response
 

@@ -78,6 +78,11 @@ def _positions(
     )
 
 
+def decade(year: int) -> int:
+    """1994 -> 1990."""
+    return year // 10 * 10
+
+
 def recommend_for_profile(
     profile: Profile,
     model: ItemItemCF,
@@ -89,6 +94,7 @@ def recommend_for_profile(
     max_tier: Tier = Tier.FUZZY,
     exclude_watchlist: bool = False,
     reject_ids: set[int] | None = None,
+    exclude_decades: set[int] | None = None,
 ) -> Recommendations:
     """Recommend `n` films the user has not seen.
 
@@ -108,6 +114,11 @@ def recommend_for_profile(
     from the model input *and* kept out of the results: we have just been told
     we cannot identify that film, so recommending it back would look broken even
     though the id is technically unseen.
+
+    `exclude_decades` are decades to leave out of the results, as their first
+    year: {1990} drops 1990-1999. It narrows the output only; ratings of 90s
+    films still inform the model. With any decade excluded, films with no known
+    year are left out too, since we cannot tell which decade they belong to.
     """
     reject_ids = reject_ids or set()
     item_pos = {int(mid): pos for pos, mid in enumerate(model.item_ids)}
@@ -142,7 +153,12 @@ def recommend_for_profile(
             exclude, _positions([m.movie for m in listed.matched], item_pos)
         )
 
-    by_id = {m.movie_id: m for m in catalog}
+    # Decades go here, before ranking, so the list still comes back `n` long.
+    by_id = {
+        m.movie_id: m for m in catalog
+        if not exclude_decades
+        or (m.year is not None and decade(m.year) not in exclude_decades)
+    }
     seen_count = len(exclude)
 
     # The model and the catalog are built from different files and can disagree

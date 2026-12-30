@@ -39,6 +39,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -49,7 +50,7 @@ from .cf import ItemItemCF
 from .letterboxd import WANTED, Profile, load_export
 from .matching import Tier, TitleIndex, match_films
 from .movielens import Movie, load_catalog
-from .recommend import FEATURE_HEADROOM, features_only, recommend_for_profile
+from .recommend import FEATURE_HEADROOM, decade, features_only, recommend_for_profile
 from .tmdb import MetadataCache, TMDBClient
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -205,6 +206,11 @@ class HealthOut(BaseModel):
                     "model_films means MODEL_PATH and CATALOG_DIR were built from "
                     "different MovieLens versions — the service still works, but "
                     "it can only ever recommend this many films.",
+    )
+    decades: list[int] = Field(
+        default=[],
+        description="decades there are films to recommend from, oldest first — "
+                    "one filter checkbox each, see /recommendations?exclude_decades=",
     )
     tmdb_enabled: bool = False
 
@@ -390,9 +396,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         state = request.app.state
         nameable = 0
+        decades: set[int] = set()
         if state.model is not None and state.catalog is not None:
-            known = {m.movie_id for m in state.catalog}
-            nameable = sum(1 for mid in state.model.item_ids if int(mid) in known)
+            known = {m.movie_id: m.year for m in state.catalog}
+            years = [known[mid] for mid in map(int, state.model.item_ids) if mid in known]
+            nameable = len(years)
+            decades = {decade(y) for y in years if y is not None}
 
         return HealthOut(
             ready=state.model is not None and state.catalog is not None,
@@ -400,6 +409,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             catalog_films=len(state.catalog or []),
             model_films=len(state.model.item_ids) if state.model else 0,
             nameable_films=nameable,
+            decades=sorted(decades),
             tmdb_enabled=state.tmdb.enabled,
         )
 
@@ -459,6 +469,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             description="MovieLens ids to drop from the input — the user's answers "
                         "to /match, for titles we matched wrongly",
         ),
+        exclude_decades: list[Annotated[int, Field(ge=1000, multiple_of=10)]] = Query(
+            default=[],
+            description="decades to leave out, as their first year: 1990 drops "
+                        "1990-1999. Repeatable; omit to include every decade",
+        ),
         metadata: bool = Query(True, description="attach TMDB posters and details"),
         shorts_and_tv: bool = Query(
             False, description="also recommend TV series and short films",
@@ -482,6 +497,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_tier=Tier.TITLE_ONLY if strict_matching else Tier.FUZZY,
             exclude_watchlist=hide_watchlist,
             reject_ids=set(reject) or None,
+            exclude_decades=set(exclude_decades),
         )
 
         extras = {}
